@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#1557E8">
+<link rel="manifest" href="/manifest.json">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="MBS Agency">
@@ -732,6 +733,14 @@ canvas{max-width:100%;}
   .topbar-logo{display:block;}
 }
 @media(max-width:339px){.topbar-logo{display:none;}}
+/* ===== MONTH-BASED DASHBOARD ===== */
+.period-bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:-8px 0 16px;}
+.period-bar .inline-select{padding:9px 11px;font-size:13px;}
+.month-banner{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--soft-blue);border:1px solid var(--border);border-radius:14px;padding:13px 16px;margin-bottom:16px;font-size:13px;line-height:1.55;}
+.month-banner b{font-weight:700;}
+.month-banner.warn{background:#FFF6E8;border-color:#F6DDB4;}
+[data-theme="dark"] .month-banner.warn{background:#2A2112;border-color:#4A3A1B;}
+@media(max-width:640px){.period-bar .inline-select{flex:1 1 100%;}}
 </style>
 </head>
 <body>
@@ -811,18 +820,25 @@ canvas{max-width:100%;}
         </div>
       </div>
 
+      <div class="period-bar">
+        <div class="pill-group" id="periodFilters">
+          <button class="pill" data-period="this">This Month</button>
+          <button class="pill" data-period="last1">Last Month</button>
+          <button class="pill" data-period="last2">Last 2 Months</button>
+          <button class="pill" data-period="last3">Last 3 Months</button>
+          <button class="pill" data-period="all">All Time</button>
+        </div>
+        <input type="month" id="periodMonth" class="inline-select" title="Koi bhi mahina chunein" aria-label="Pick a month">
+        <span class="cell-sub" id="periodRange"></span>
+      </div>
+      <div id="newMonthBanner"></div>
+
       <div class="stats-grid" id="statsGrid"></div>
 
       <div class="two-col">
         <div class="card">
           <div class="card-head">
-            <div><h3>Revenue Overview</h3><p>Track paid vs pending revenue over time</p></div>
-            <div class="pill-group" id="revenueFilters">
-              <button class="pill active" data-range="7">7 Days</button>
-              <button class="pill" data-range="30">30 Days</button>
-              <button class="pill" data-range="90">3 Months</button>
-              <button class="pill" data-range="365">1 Year</button>
-            </div>
+            <div><h3>Revenue Overview</h3><p id="revPeriodLabel">Selected period</p></div>
           </div>
           <div class="card-body">
             <div style="display:flex;gap:28px;margin-bottom:18px;flex-wrap:wrap;">
@@ -839,6 +855,8 @@ canvas{max-width:100%;}
           <div class="card-body" id="upcomingDeadlines" style="display:flex;flex-direction:column;gap:14px;"></div>
         </div>
       </div>
+
+      <div id="monthBreakdown"></div>
 
       <div id="dashExtra"></div>
 
@@ -1075,6 +1093,16 @@ canvas{max-width:100%;}
           <div class="card settings-pane" data-pane="notifications">
             <div class="card-head"><h3>Notification Preferences</h3></div>
             <div class="card-body">
+              <div id="pushCard" style="margin-bottom:18px;padding-bottom:18px;border-bottom:1px solid var(--border);">
+                <div style="font-weight:700;margin-bottom:4px;">Phone notifications</div>
+                <div class="cell-sub" id="pushStatus" style="margin-bottom:12px;line-height:1.6;"></div>
+                <div class="data-mgmt-row" style="margin-top:0;">
+                  <button class="btn btn-primary btn-sm" id="pushEnableBtn">Enable on this device</button>
+                  <button class="btn btn-outline btn-sm" id="pushTestBtn">Send test</button>
+                  <button class="btn btn-outline btn-sm" id="pushDigestBtn">Send today's summary now</button>
+                  <button class="btn btn-danger btn-sm" id="pushDisableBtn">Turn off</button>
+                </div>
+              </div>
               <div class="theme-toggle-row"><span>Upcoming deadline alerts</span><button class="switch on"></button></div>
               <div class="theme-toggle-row"><span>Overdue payment alerts</span><button class="switch on"></button></div>
               <div class="theme-toggle-row" style="border-bottom:none;"><span>Task due-today alerts</span><button class="switch on"></button></div>
@@ -1571,14 +1599,18 @@ function renderDashboard(){
   document.getElementById('greetingText').textContent = `${greet}, ${DB.settings.owner || 'Muhammad'} 👋`;
 
   const s = computeGlobalStats();
+  const ps = periodSummary();
+  renderPeriodBar(ps);
   const statsGrid = document.getElementById('statsGrid');
   statsGrid.innerHTML = `
     ${statCard('Total Clients', s.totalClients, 'users', null)}
     ${statCard('Active Projects', s.activeProjects, 'briefcase', null)}
-    ${statCard('Total Revenue', fmtPKR(s.totalRevenue), 'trending-up', null)}
-    ${statCard('Remaining Payments', fmtPKR(s.remaining), 'wallet', null)}
+    ${statCard('Revenue - ' + ps.shortLabel, fmtPKR(ps.totals.booked), 'trending-up', null)}
+    ${statCard('Remaining - ' + ps.shortLabel, fmtPKR(ps.totals.pending), 'wallet', null)}
   `;
   icons();
+  renderMonthBanner(ps);
+  renderMonthBreakdown(ps);
 
   renderRevenueChart(state.revenueRange);
   renderUpcomingDeadlines();
@@ -1625,47 +1657,34 @@ function renderDashProjectsTable(){
 }
 
 /* revenue chart */
-function renderRevenueChart(rangeDays){
-  const days = Number(rangeDays);
-  const labels = []; const paidData = []; const pendingData = [];
-  let bucket = 'day';
-  if(days>90) bucket='month';
-  const now = new Date();
-  if(bucket==='day'){
-    for(let i=days-1;i>=0;i--){
-      const d = new Date(now); d.setDate(d.getDate()-i);
-      const iso = d.toISOString().slice(0,10);
-      labels.push(d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'}));
-      const paidSum = DB.payments.filter(p=>p.date===iso).reduce((s,p)=>s+Number(p.amount||0),0);
-      paidData.push(paidSum);
-      pendingData.push(0);
-    }
-  } else {
-    for(let i=11;i>=0;i--){
-      const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
-      const label = d.toLocaleDateString('en-GB',{month:'short',year:'2-digit'});
-      labels.push(label);
-      const paidSum = DB.payments.filter(p=>{ const pd=new Date(p.date+'T00:00:00'); return pd.getFullYear()===d.getFullYear() && pd.getMonth()===d.getMonth(); }).reduce((s,p)=>s+Number(p.amount||0),0);
-      paidData.push(paidSum);
-      pendingData.push(0);
-    }
-  }
-  const total = DB.projects.reduce((s,p)=>s+Number(p.totalAmount||0),0);
-  const paidTot = DB.projects.reduce((s,p)=>s+Number(p.paidAmount||0),0);
-  document.getElementById('revTotal').textContent = fmtPKR(total);
-  document.getElementById('revPaid').textContent = fmtPKR(paidTot);
-  document.getElementById('revPending').textContent = fmtPKR(total-paidTot);
+function renderRevenueChart(){
+  const ps = periodSummary();
+  document.getElementById('revTotal').textContent = fmtPKR(ps.totals.booked);
+  document.getElementById('revPaid').textContent = fmtPKR(ps.totals.paid);
+  document.getElementById('revPending').textContent = fmtPKR(ps.totals.pending);
+  document.getElementById('revPeriodLabel').textContent = 'Projects started in: ' + ps.label;
 
+  const cur = currentMonthKey();
+  let start = addMonthsKey(cur, -5), end = cur;
+  if(ps.keys.length){ if(ps.keys[0] < start) start = ps.keys[0]; if(ps.keys[ps.keys.length-1] > end) end = ps.keys[ps.keys.length-1]; }
+  let guard = 0, keys = []; for(let k = start; k <= end && guard < 60; k = addMonthsKey(k, 1), guard++) keys.push(k);
+  if(keys.length > 12) keys = keys.slice(-12);
+  const rows = keys.map(monthRow);
+  const sel = k => ps.keys.includes(k);
   const ctx = document.getElementById('revenueChart');
   if(charts.revenue) charts.revenue.destroy();
   const styles = getComputedStyle(document.documentElement);
-  const primary = styles.getPropertyValue('--primary').trim();
   const textSec = styles.getPropertyValue('--text-secondary').trim();
   const border = styles.getPropertyValue('--border').trim();
   charts.revenue = new Chart(ctx, {
-    type:'line',
-    data:{ labels, datasets:[{ label:'Payments Received', data:paidData, borderColor:primary, backgroundColor:'rgba(21,87,232,.12)', fill:true, tension:.4, pointRadius:0, borderWidth:2.5 }] },
-    options:{ responsive:true, plugins:{legend:{display:false}}, scales:{ x:{ grid:{display:false}, ticks:{color:textSec, font:{size:10.5}, maxRotation:0, autoSkip:true, maxTicksLimit:8} }, y:{ grid:{color:border}, ticks:{color:textSec, font:{size:10.5}, callback:(v)=>{ if(v>=1000) return (v/1000)+'k'; return v; } } } } }
+    type:'bar',
+    data:{ labels: keys.map(k=>new Date(Number(k.slice(0,4)), Number(k.slice(5))-1, 1).toLocaleDateString('en-GB',{month:'short', year:'2-digit'})),
+      datasets:[
+        { label:'Revenue (booked)', data:rows.map(r=>r.booked), backgroundColor:keys.map(k=>sel(k) ? '#1557E8' : 'rgba(21,87,232,.22)'), borderRadius:6, maxBarThickness:26 },
+        { label:'Collected', data:rows.map(r=>r.paid), backgroundColor:keys.map(k=>sel(k) ? '#16A34A' : 'rgba(22,163,74,.22)'), borderRadius:6, maxBarThickness:26 }
+      ] },
+    options:{ responsive:true, plugins:{ legend:{ position:'bottom', labels:{ color:textSec, boxWidth:10, font:{size:11} } } },
+      scales:{ x:{ grid:{display:false}, ticks:{color:textSec, font:{size:10.5}} }, y:{ grid:{color:border}, ticks:{color:textSec, font:{size:10.5}, callback:(v)=>{ if(v>=1000) return (v/1000)+'k'; return v; } } } } }
   });
 }
 
@@ -2092,8 +2111,8 @@ function renderReports(){
   for(let i=5;i>=0;i--){
     const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
     months.push(d.toLocaleDateString('en-GB',{month:'short'}));
-    const sum = DB.payments.filter(p=>{ const pd=new Date(p.date+'T00:00:00'); return pd.getFullYear()===d.getFullYear() && pd.getMonth()===d.getMonth(); }).reduce((s,p)=>s+Number(p.amount||0),0);
-    monthRevenue.push(sum);
+    const mkey = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0');
+    monthRevenue.push(DB.projects.filter(p=>monthKey(p.startDate)===mkey).reduce((s,p)=>s+Number(p.totalAmount||0),0));
   }
   destroyChart('revMonth');
   charts.revMonth = new Chart(document.getElementById('chartRevMonth'), { type:'bar', data:{labels:months, datasets:[{label:'Revenue', data:monthRevenue, backgroundColor:c.primary, borderRadius:8, maxBarThickness:34}]}, options:{plugins:{legend:{display:false}}, scales:{x:{grid:{display:false},ticks:{color:c.text}}, y:{grid:{color:c.border},ticks:{color:c.text}}}} });
@@ -2149,6 +2168,7 @@ function renderSettingsPanel(){
   document.getElementById('setOwner').value = DB.settings.owner;
   document.getElementById('darkModeSwitch').classList.toggle('on', DB.settings.theme==='dark');
   renderServiceChipsSettings();
+  renderPushCard();
 }
 function renderServiceChipsSettings(){
   const svcWrap = document.getElementById('settingsServiceList');
@@ -3337,11 +3357,14 @@ function gotoSearchResult(type, id){
 }
 document.addEventListener('click', (e)=>{ const box=document.getElementById('searchResults'); if(!box.contains(e.target) && e.target.id!=='globalSearch') box.classList.remove('show'); });
 
-/* revenue filter pills */
-document.getElementById('revenueFilters').addEventListener('click', (e)=>{
+/* month / period selector */
+document.getElementById('periodFilters').addEventListener('click', (e)=>{
   const btn = e.target.closest('.pill'); if(!btn) return;
-  document.querySelectorAll('#revenueFilters .pill').forEach(p=>p.classList.remove('active')); btn.classList.add('active');
-  state.revenueRange = btn.dataset.range; renderRevenueChart(state.revenueRange);
+  state.period = btn.dataset.period; state.periodPick = ''; savePeriodPref(); renderDashboard();
+});
+document.getElementById('periodMonth').addEventListener('change', (e)=>{
+  if(!e.target.value) return;
+  state.period = 'pick'; state.periodPick = e.target.value; savePeriodPref(); renderDashboard();
 });
 
 /* client filters/search */
@@ -3420,6 +3443,81 @@ document.getElementById('clearDataBtn').addEventListener('click', ()=>{
    INIT
    ========================================================================== */
 /* ==========================================================================
+   MONTH-BASED DASHBOARD
+   A project belongs to the month of its Start Date. A new month therefore starts
+   empty by itself; use the period buttons to look at older months.
+   ========================================================================== */
+state.period = 'this'; state.periodPick = '';
+try{ const pref = JSON.parse(localStorage.getItem('mbs_dash_period') || '{}'); if(pref.p) state.period = pref.p; if(pref.m) state.periodPick = pref.m; }catch(e){}
+function savePeriodPref(){ try{ localStorage.setItem('mbs_dash_period', JSON.stringify({p:state.period, m:state.periodPick})); }catch(e){} }
+function shortMonth(key){ return new Date(Number(key.slice(0,4)), Number(key.slice(5))-1, 1).toLocaleDateString('en-GB',{month:'short'}); }
+function monthRow(key){
+  const ps = DB.projects.filter(p=>monthKey(p.startDate) === key);
+  return { key, count:ps.length, done:ps.filter(p=>p.status==='Completed').length,
+    booked:sumBy(ps, p=>p.totalAmount), paid:sumBy(ps, p=>p.paidAmount), pending:sumBy(ps, p=>projectRemaining(p)),
+    clients:new Set(ps.map(p=>p.clientId)).size };
+}
+function periodSummary(){
+  const cur = currentMonthKey();
+  let keys;
+  switch(state.period){
+    case 'last1': keys = [addMonthsKey(cur,-1)]; break;
+    case 'last2': keys = [addMonthsKey(cur,-1), cur]; break;
+    case 'last3': keys = [addMonthsKey(cur,-2), addMonthsKey(cur,-1), cur]; break;
+    case 'pick': keys = [state.periodPick || cur]; break;
+    case 'all': {
+      const set = new Set(DB.projects.map(p=>monthKey(p.startDate)).filter(Boolean)); set.add(cur); keys = Array.from(set).sort(); break;
+    }
+    default: keys = [cur];
+  }
+  const rows = keys.map(monthRow);
+  const totals = { count:sumBy(rows,r=>r.count), done:sumBy(rows,r=>r.done), booked:sumBy(rows,r=>r.booked), paid:sumBy(rows,r=>r.paid), pending:sumBy(rows,r=>r.pending) };
+  let label, shortLabel;
+  if(state.period === 'all'){ label = 'All Time'; shortLabel = 'All Time'; }
+  else if(keys.length === 1){ label = monthLabel(keys[0]); shortLabel = shortMonth(keys[0]) + ' ' + keys[0].slice(0,4); }
+  else {
+    const y1 = keys[0].slice(0,4), y2 = keys[keys.length-1].slice(0,4);
+    label = (y1 === y2 ? shortMonth(keys[0]) : shortMonth(keys[0]) + ' ' + y1) + ' - ' + shortMonth(keys[keys.length-1]) + ' ' + y2;
+    shortLabel = keys.length + ' Months';
+  }
+  const first = keys[0];
+  const older = state.period === 'all' ? [] : DB.projects.filter(p=>!p.startDate || monthKey(p.startDate) < first);
+  return { keys, rows, totals, label, shortLabel, olderPending:sumBy(older, p=>projectRemaining(p)), olderCount:older.filter(p=>projectRemaining(p) > 0).length };
+}
+function renderPeriodBar(ps){
+  document.querySelectorAll('#periodFilters .pill').forEach(b=> b.classList.toggle('active', b.dataset.period === state.period));
+  const pm = document.getElementById('periodMonth'); pm.value = state.period === 'pick' ? state.periodPick : '';
+  document.getElementById('periodRange').textContent = ps.label + ' · ' + ps.totals.count + ' project' + (ps.totals.count === 1 ? '' : 's');
+}
+function setPeriod(p, pick){ state.period = p; state.periodPick = pick || ''; savePeriodPref(); renderDashboard(); }
+function renderMonthBanner(ps){
+  const el = document.getElementById('newMonthBanner'); if(!el) return;
+  const cur = currentMonthKey(), prev = addMonthsKey(cur, -1);
+  const curRow = monthRow(cur), prevRow = monthRow(prev);
+  let html = '';
+  if(state.period === 'this' && curRow.count === 0){
+    html += '<div class="month-banner"><div><b>Naya mahina shuru: ' + monthLabel(cur) + '.</b> Abhi tak is mahine koi project nahi. Naya project add karte hi ye mahina chalne lagta hai.' +
+      (prevRow.count ? '<br><span class="cell-sub">Pichla mahina (' + monthLabel(prev) + '): ' + prevRow.count + ' project' + (prevRow.count === 1 ? '' : 's') + ' · Revenue ' + fmtPKR(prevRow.booked) + ' · Baaqi ' + fmtPKR(prevRow.pending) + '</span>' : '') +
+      '</div><div class="action-btns"><button class="btn btn-primary btn-sm" onclick="openProjectModal(null)">' + IC.plus + 'New Project</button>' +
+      (prevRow.count ? '<button class="btn btn-outline btn-sm" onclick="setPeriod(\'last1\')">Last Month</button>' : '') + '</div></div>';
+  }
+  if(ps.olderPending > 0){
+    html += '<div class="month-banner warn"><div><b>Pichle mahino ka baaqi paisa: ' + fmtPKR(ps.olderPending) + '</b> (' + ps.olderCount + ' project' + (ps.olderCount === 1 ? '' : 's') + ', is period se pehle ke). Upar ke numbers mein ye shamil nahi.</div>' +
+      '<div class="action-btns"><button class="btn btn-outline btn-sm" onclick="setPeriod(\'all\')">View All Time</button></div></div>';
+  }
+  el.innerHTML = html;
+}
+function renderMonthBreakdown(ps){
+  const el = document.getElementById('monthBreakdown'); if(!el) return;
+  const rows = ps.rows.slice().sort((a,b)=> b.key.localeCompare(a.key));
+  const body = rows.map(r=>'<tr><td><a onclick="setPeriod(\'pick\',\'' + r.key + '\')" style="cursor:pointer;color:var(--primary);font-weight:700;">' + monthLabel(r.key) + '</a></td>' +
+    '<td>' + r.count + '</td><td>' + r.clients + '</td><td class="cell-primary">' + fmtPKR(r.booked) + '</td><td style="color:var(--green);">' + fmtPKR(r.paid) + '</td><td style="color:var(--amber);">' + fmtPKR(r.pending) + '</td></tr>').join('');
+  const total = rows.length > 1 ? '<tr><td><b>Total</b></td><td><b>' + ps.totals.count + '</b></td><td></td><td class="cell-primary"><b>' + fmtPKR(ps.totals.booked) + '</b></td><td style="color:var(--green);"><b>' + fmtPKR(ps.totals.paid) + '</b></td><td style="color:var(--amber);"><b>' + fmtPKR(ps.totals.pending) + '</b></td></tr>' : '';
+  el.innerHTML = '<div class="card" style="margin-bottom:20px;"><div class="card-head"><div><h3>Month by Month</h3><p>Har project us mahine mein count hota hai jis mahine ki uski Start Date hai</p></div></div>' +
+    '<div class="table-wrap"><table><thead><tr><th>Month</th><th>Projects</th><th>Clients</th><th>Revenue</th><th>Collected</th><th>Remaining</th></tr></thead><tbody>' + body + total + '</tbody></table></div></div>';
+}
+
+/* ==========================================================================
    MOBILE HELPERS
    ========================================================================== */
 state.calSelected = '';
@@ -3452,6 +3550,79 @@ document.getElementById('calGrid').addEventListener('click', e=>{
   const cell = e.target.closest('.cal-cell[data-date]'); if(!cell) return;
   state.calSelected = cell.dataset.date; renderCalendar();
 });
+
+/* ==========================================================================
+   PHONE NOTIFICATIONS (web push) - works in the online version only
+   ========================================================================== */
+const VAPID_PUBLIC_KEY = "BBTUxoYBKF4eF63mfJavZf-xV7dD8DJe3xyLcx0l1T6DKtV8DVKXd-ux0JQrEpYQQYkSPAv5xI7Tkpi8G5yC7gw";
+function urlB64ToUint8Array(b64){
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g,'+').replace(/_/g,'/'));
+  return Uint8Array.from(raw, function(c){ return c.charCodeAt(0); });
+}
+async function currentPushSub(){
+  try{ const reg = await navigator.serviceWorker.getRegistration(); return reg ? await reg.pushManager.getSubscription() : null; }
+  catch(e){ return null; }
+}
+async function renderPushCard(){
+  const st = document.getElementById('pushStatus'); if(!st) return;
+  const btn = { en:document.getElementById('pushEnableBtn'), test:document.getElementById('pushTestBtn'), dig:document.getElementById('pushDigestBtn'), off:document.getElementById('pushDisableBtn') };
+  const show = function(on, off, tst, dig){ btn.en.style.display = on ? '' : 'none'; btn.off.style.display = off ? '' : 'none'; btn.test.style.display = tst ? '' : 'none'; btn.dig.style.display = dig ? '' : 'none'; };
+  show(false,false,false,false);
+  if(!API_MODE){ st.textContent = 'Phone notifications online version (Vercel link) mein chalti hain. Is local file mein nahi.'; return; }
+  const supported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+  if(!supported){
+    st.textContent = (ios && !standalone)
+      ? 'iPhone par pehle Safari mein Share > Add to Home Screen karein, phir home screen ke MBS icon se dashboard kholein aur yahan wapas aa kar Enable dabayein.'
+      : 'Is browser mein phone notifications support nahi hain. Android par Chrome, ya iPhone par home screen wala app use karein.';
+    return;
+  }
+  if(Notification.permission === 'denied'){ st.textContent = 'Notifications block hain. Phone ki Settings mein is app/site ke liye Notifications allow karein, phir page refresh karein.'; return; }
+  const sub = await currentPushSub();
+  if(sub){
+    st.textContent = 'ON: is device par notifications aayengi. Har subah 9 baje (Pakistan time) deadline, overdue, task, payment aur lead follow-up ka summary aata hai.';
+    show(false,true,true,true);
+    if(window.mbsApi){ window.mbsApi('POST','/api/push-subscribe',{subscription:sub.toJSON()}).catch(function(){}); }
+  } else {
+    st.textContent = 'OFF: is device par notifications band hain. Enable dabayein aur jab phone poochay to Allow karein.';
+    show(true,false,false,false);
+  }
+}
+async function enablePush(){
+  const b = document.getElementById('pushEnableBtn'); b.disabled = true;
+  try{
+    const perm = await Notification.requestPermission();
+    if(perm !== 'granted'){ toast('Notifications allow nahi hui', 'error'); return; }
+    await navigator.serviceWorker.register('/sw.js');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey:urlB64ToUint8Array(VAPID_PUBLIC_KEY) });
+    await window.mbsApi('POST','/api/push-subscribe',{subscription:sub.toJSON()});
+    toast('Notifications on ho gayin', 'success');
+  }catch(e){ toast('Notifications on nahi ho sakin: ' + (e && e.message ? e.message : e), 'error'); }
+  finally{ b.disabled = false; renderPushCard(); }
+}
+async function disablePush(){
+  try{
+    const sub = await currentPushSub();
+    if(sub){ const endpoint = sub.endpoint; await sub.unsubscribe(); await window.mbsApi('DELETE','/api/push-subscribe',{endpoint:endpoint}).catch(function(){}); }
+    toast('Notifications band kar di gayin', 'success');
+  }catch(e){ toast('Band nahi ho sakin: ' + (e && e.message ? e.message : e), 'error'); }
+  renderPushCard();
+}
+async function sendPushNow(mode){
+  try{
+    const r = await window.mbsApi('POST','/api/push-test',{mode:mode});
+    if(r.sent === 0 && r.note) toast(r.note, 'success');
+    else toast('Bhej di gayi. Kuch second mein notification aayegi.', 'success');
+  }catch(e){ toast(e.message || 'Notification nahi bheji ja saki', 'error'); }
+}
+document.getElementById('pushEnableBtn').addEventListener('click', enablePush);
+document.getElementById('pushDisableBtn').addEventListener('click', disablePush);
+document.getElementById('pushTestBtn').addEventListener('click', function(){ sendPushNow('test'); });
+document.getElementById('pushDigestBtn').addEventListener('click', function(){ sendPushNow('digest'); });
 
 /* ==========================================================================
    CLOUD SYNC (FIREBASE) - works across phone / laptop with a login
@@ -3618,6 +3789,7 @@ function initCloudApi(){
     if(!res.ok){ const er = new Error(json.error || ('Server error ' + res.status)); er.code = 'api/' + res.status; throw er; }
     return json;
   }
+  window.mbsApi = api;
   const docRef = {
     async get(){ const j = await api('GET','/api/data'); lastVersion = j.updatedAt || 0; return { exists:!!j.data, data:()=>({data:j.data}) }; },
     async set(v){ const j = await api('PUT','/api/data',{data:v.data}); lastVersion = j.updatedAt || lastVersion; },
@@ -3654,6 +3826,7 @@ function initCloudApi(){
   document.getElementById('logoutBtn').addEventListener('click', logout);
   window.addEventListener('offline', ()=> setSyncStatus('err','Offline'));
   window.addEventListener('online', ()=>{ if(fbDocRef) scheduleCloudPush(); });
+  if('serviceWorker' in navigator){ navigator.serviceWorker.register('/sw.js').catch(function(){}); }
   fbAuth.onAuthStateChanged(handleAuthChange);
 }
 function initCloud(){
