@@ -13,7 +13,7 @@ function getWebpush() {
   try {
     wp = require('web-push');
   } catch (e) {
-    throw new Error('web-push package server par install nahi hua. GitHub mein naya package.json (jis mein web-push likha ho) upload karke Redeploy karein.');
+    throw new Error('web-push load nahi hua: ' + (e && e.message ? e.message : e));
   }
   wp.setVapidDetails('mailto:' + (process.env.VAPID_EMAIL || 'mbswebagency@gmail.com'), PUBLIC_KEY, PRIVATE_KEY);
   webpushModule = wp;
