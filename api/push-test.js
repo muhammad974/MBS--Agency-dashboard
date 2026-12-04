@@ -19,6 +19,12 @@ module.exports = async (req, res) => {
       payload = digest; kind = 'digest';
     }
     const result = await sendToAll(payload);
+    if (result.sent === 0 && result.failed > 0) {
+      return send(res, 502, { error: 'Notification nahi bheji ja saki (' + (result.errors[0] || 'unknown error') + ')' });
+    }
+    if (result.sent === 0 && result.removed > 0) {
+      return send(res, 409, { error: 'Is device ki purani subscription expire thi, hata di gayi. "Turn off" ke baad dobara "Enable on this device" dabayein.' });
+    }
     return send(res, 200, { ok: true, kind, ...result });
   } catch (e) {
     return send(res, 503, { error: e.message || 'Server error' });

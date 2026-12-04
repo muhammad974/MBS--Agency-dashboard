@@ -1,9 +1,12 @@
-MBS AGENCY DASHBOARD  (with backend)
+MBS AGENCY DASHBOARD  (backend + phone notifications + month system)
 
 Login password: muhammad54321_   (api/_lib.js mein DEFAULT_PASSWORD)
-GitHub repo PRIVATE rakhein, kyun ke password code mein likha hai.
+GitHub repo PRIVATE rakhein.
 
-Database: Vercel > Storage mein Redis database (Upstash ya Redis) isi project se connect karein, phir Redeploy.
-Check: live link ke aage /api/health kholein -> "databaseConnected":true aana chahiye.
+GitHub par SAARI files upload karein (api folder samet), package.json bhi:
+  index.html, sw.js, manifest.json, icon-192.png, icon-512.png, icon-512-maskable.png,
+  package.json, vercel.json, api/
 
-GitHub par SAARI files upload karein: index.html, package.json, vercel.json aur api folder.
+Check: live link ke aage /api/health kholein.
+  "databaseConnected":true aur "pushReady":true aana chahiye.
+  Agar pushReady false ho to "pushError" mein wajah likhi hoti hai.

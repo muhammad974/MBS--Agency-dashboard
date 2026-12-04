@@ -3777,7 +3777,7 @@ function initCloudApi(){
     let res;
     try{ res = await fetch(path, {method, headers, body: body ? JSON.stringify(body) : undefined, cache:'no-store'}); }
     catch(e){ const er = new Error('Internet ya server tak nahi pahunch saka.'); er.code = 'auth/network-request-failed'; throw er; }
-    let json = {}; try{ json = await res.json(); }catch(e){}
+    let json = {}, raw = ''; try{ raw = await res.text(); json = JSON.parse(raw); }catch(e){}
     if(res.status === 401){
       localStorage.removeItem(TOKEN_KEY);
       const er = new Error(json.error || 'Unauthorized');
@@ -3786,7 +3786,7 @@ function initCloudApi(){
       throw er;
     }
     if(res.status === 429){ const er = new Error(json.error || 'Too many attempts'); er.code = 'auth/too-many-requests'; throw er; }
-    if(!res.ok){ const er = new Error(json.error || ('Server error ' + res.status)); er.code = 'api/' + res.status; throw er; }
+    if(!res.ok){ const er = new Error(json.error || ('Server error ' + res.status + (raw ? ': ' + raw.replace(/\s+/g,' ').slice(0,160) : ''))); er.code = 'api/' + res.status; throw er; }
     return json;
   }
   window.mbsApi = api;

@@ -1,15 +1,28 @@
 // Web-push helpers: subscriptions are kept in Redis, notifications are sent with the VAPID keys below.
-const webpush = require('web-push');
 const { redis } = require('./_lib');
 
 // Keys can be overridden with Vercel variables VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY.
 const PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || 'BBTUxoYBKF4eF63mfJavZf-xV7dD8DJe3xyLcx0l1T6DKtV8DVKXd-ux0JQrEpYQQYkSPAv5xI7Tkpi8G5yC7gw';
 const PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || 'sFr3Trs_9FVbUCQwobNEY3TX_aCN58ihTyVGZ5zF_nM';
-webpush.setVapidDetails('mailto:' + (process.env.VAPID_EMAIL || 'mbswebagency@gmail.com'), PUBLIC_KEY, PRIVATE_KEY);
+
+// web-push is loaded lazily so a missing package gives a clear message instead of crashing the function.
+let webpushModule = null;
+function getWebpush() {
+  if (webpushModule) return webpushModule;
+  let wp;
+  try {
+    wp = require('web-push');
+  } catch (e) {
+    throw new Error('web-push package server par install nahi hua. GitHub mein naya package.json (jis mein web-push likha ho) upload karke Redeploy karein.');
+  }
+  wp.setVapidDetails('mailto:' + (process.env.VAPID_EMAIL || 'mbswebagency@gmail.com'), PUBLIC_KEY, PRIVATE_KEY);
+  webpushModule = wp;
+  return wp;
+}
 
 const SUBS_KEY = 'mbs:push:subs';
 // Single place that really sends (tests replace `impl.deliver`).
-const impl = { deliver: (sub, payload, opts) => webpush.sendNotification(sub, payload, opts) };
+const impl = { deliver: (sub, payload, opts) => getWebpush().sendNotification(sub, payload, opts) };
 
 async function loadSubs() {
   const raw = await redis(['GET', SUBS_KEY]);
@@ -22,6 +35,7 @@ async function sendToAll(payload) {
   const subs = await loadSubs();
   const alive = [];
   let sent = 0, failed = 0;
+  const errors = [];
   for (const s of subs) {
     try {
       await impl.deliver(s, JSON.stringify(payload), { TTL: 60 * 60 * 24 });
@@ -29,10 +43,12 @@ async function sendToAll(payload) {
     } catch (e) {
       if (e && (e.statusCode === 404 || e.statusCode === 410)) continue; // device unsubscribed
       failed++; alive.push(s);
+      const detail = (e && (e.body || e.message) ? String(e.body || e.message) : 'unknown error').replace(/\s+/g, ' ').slice(0, 180);
+      errors.push((e && e.statusCode ? 'status ' + e.statusCode + ': ' : '') + detail);
     }
   }
   if (alive.length !== subs.length) await saveSubs(alive);
-  return { devices: subs.length, sent, failed, removed: subs.length - alive.length };
+  return { devices: subs.length, sent, failed, removed: subs.length - alive.length, errors: errors.slice(0, 2) };
 }
 
 // ---------- the daily summary (same rules as the in-app notification bell) ----------
@@ -83,4 +99,4 @@ function buildDigest(db, today) {
   return { title: 'MBS Agency: ' + count + ' cheezein dhyan talab', body: lines.join('\n'), tag: 'mbs-daily', url: '/', count };
 }
 
-module.exports = { webpush, impl, PUBLIC_KEY, loadSubs, saveSubs, sendToAll, buildDigest, pakistanToday };
+module.exports = { getWebpush, impl, PUBLIC_KEY, loadSubs, saveSubs, sendToAll, buildDigest, pakistanToday };
